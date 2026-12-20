@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>شاهد واربح</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root { --bg:#f5f6fa; --card:#fff; --ink:#1b2333; --mute:#6b7488; --brand:#0f9d6b; --err:#c62828; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,"Segoe UI",Tahoma,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:480px; margin:0 auto; padding:16px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:14px; box-shadow:0 1px 4px rgba(0,0,0,.08); }
+  h1 { font-size:20px; margin:8px 0 14px; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  input, select, button { width:100%; padding:12px; margin:6px 0; font-size:16px; border-radius:10px; border:1px solid #cfd5e2; font-family:inherit; }
+  button { background:var(--brand); color:#fff; border:0; cursor:pointer; }
+  button.alt { background:#e8ebf3; color:var(--ink); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .balance { font-size:32px; font-weight:700; color:var(--brand); }
+  .msg { min-height:20px; font-size:14px; margin-top:6px; }
+  .msg.err { color:var(--err); } .msg.ok { color:var(--brand); }
+  .ad { border:2px dashed #cfd5e2; border-radius:10px; min-height:120px; display:flex; align-items:center; justify-content:center; color:var(--mute); margin:10px 0; text-align:center; padding:8px; }
+  .timer { font-size:28px; text-align:center; margin:8px 0; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { padding:6px 4px; text-align:right; border-bottom:1px solid #eceff5; }
+  .hidden { display:none; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+</style>
+</head>
+<body>
+<main>
+  <h1>شاهد واربح</h1>
+
+  <!-- تسجيل الدخول -->
+  <section id="auth" class="card">
+    <h2>تسجيل الدخول</h2>
+    <input id="email" type="email" placeholder="الإيميل" autocomplete="email">
+    <input id="password" type="password" placeholder="كلمة السر (6 أحرف على الأقل)" autocomplete="current-password">
+    <div class="row">
+      <button id="btnLogin">دخول</button>
+      <button id="btnSignup" class="alt">حساب جديد</button>
+    </div>
+    <div id="authMsg" class="msg"></div>
+  </section>
+
+  <!-- التطبيق -->
+  <div id="app" class="hidden">
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span id="who" style="color:var(--mute);font-size:13px"></span>
+        <button id="btnLogout" class="alt" style="width:auto;padding:6px 12px;margin:0">خروج</button>
+      </div>
+      <div style="margin-top:8px;color:var(--mute)">رصيدك</div>
+      <div class="balance" id="balance">$0.000000</div>
+    </section>
+
+    <section class="card">
+      <h2>شاهد إعلان</h2>
+      <div class="ad" id="adSlot">مكان الإعلان (يُربط بشبكة الإعلانات لاحقاً)</div>
+      <div id="timer" class="timer hidden"></div>
+      <button id="btnStart">ابدأ المشاهدة</button>
+      <button id="btnClaim" class="hidden">استلم المكافأة</button>
+      <div id="earnMsg" class="msg"></div>
+    </section>
+
+    <section class="card">
+      <h2>سحب الرصيد (الحد الأدنى 5$)</h2>
+      <input id="wAmount" type="number" step="0.01" min="5" placeholder="المبلغ بالدولار">
+      <select id="wMethod">
+        <option value="usdt_trc20">USDT (TRC20)</option>
+        <option value="paypal">PayPal</option>
+        <option value="binance">Binance</option>
+      </select>
+      <input id="wDest" type="text" placeholder="عنوان المحفظة أو إيميل PayPal أو Binance ID" dir="ltr">
+      <button id="btnWithdraw">اطلب السحب</button>
+      <div id="wMsg" class="msg"></div>
+    </section>
+
+    <section class="card">
+      <h2>آخر طلبات السحب</h2>
+      <table><thead><tr><th>المبلغ</th><th>الطريقة</th><th>الحالة</th></tr></thead>
+      <tbody id="wList"></tbody></table>
+    </section>
+  </div>
+</main>
+
+<script>
+// ====== عدّل هدول السطرين فقط (المفتاح لازم يكون publishable مش secret) ======
+const SUPABASE_URL = "PUT_YOUR_PROJECT_URL_HERE";
+const SUPABASE_KEY = "PUT_YOUR_PUBLISHABLE_KEY_HERE";
+// ===========================================================================
+
+const WAIT_SECONDS = 30;
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: {
+    persistSession: true,      // احفظ الجلسة بالمتصفح
+    autoRefreshToken: true,    // جدّد التوكن تلقائياً، فما ينتهي الدخول
+    detectSessionInUrl: true,
+    storageKey: "e3lanati-auth"
+  }
+});
+const $ = (id) => document.getElementById(id);
+let sessionId = null, tick = null;
+
+function say(id, text, kind) { const el = $(id); el.textContent = text || ""; el.className = "msg " + (kind || ""); }
+function errText(e) {
+  const m = (e && e.message) || String(e);
+  const map = {
+    "daily limit reached": "وصلت الحد اليومي للمشاهدات.",
+    "ad not verified": "ما تأكدت مشاهدة الإعلان من الشبكة بعد.",
+    "too early": "لسه ما خلصت المدة المطلوبة.",
+    "already claimed": "استلمت مكافأة هالمشاهدة من قبل.",
+    "insufficient balance": "رصيدك ما بكفي.",
+    "minimum is 5$": "الحد الأدنى للسحب 5 دولار.",
+    "session not found": "الجلسة غير موجودة، ابدأ من جديد."
+  };
+  for (const k in map) if (m.includes(k)) return map[k];
+  return m;
+}
+const usd = (micro) => "$" + (Number(micro) / 1e6).toFixed(6);
+
+async function refresh() {
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) return;
+  $("who").textContent = user.email;
+  const { data: p } = await sb.from("profiles").select("balance_micro").eq("id", user.id).single();
+  $("balance").textContent = usd(p ? p.balance_micro : 0);
+  const { data: w } = await sb.from("withdrawals").select("amount_micro,method,status")
+    .order("created_at", { ascending: false }).limit(10);
+  const body = $("wList"); body.replaceChildren();
+  (w || []).forEach((r) => {
+    const tr = document.createElement("tr");
+    [usd(r.amount_micro), r.method, r.status].forEach((t) => { const td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
+    body.appendChild(tr);
+  });
+}
+
+function showApp(on) { $("auth").classList.toggle("hidden", on); $("app").classList.toggle("hidden", !on); }
+
+$("btnLogin").onclick = async () => {
+  say("authMsg", "...");
+  const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
+  if (error) return say("authMsg", errText(error), "err");
+  say("authMsg", "");
+};
+$("btnSignup").onclick = async () => {
+  say("authMsg", "...");
+  const { data, error } = await sb.auth.signUp({ email: $("email").value.trim(), password: $("password").value });
+  if (error) return say("authMsg", errText(error), "err");
+  if (!data.session) say("authMsg", "تم إنشاء الحساب. إذا طُلب تأكيد الإيميل، افتح الرابط اللي وصلك ثم سجّل الدخول.", "ok");
+};
+$("btnLogout").onclick = async () => { await sb.auth.signOut(); };
+
+sb.auth.onAuthStateChange((_e, session) => { showApp(!!session); if (session) refresh(); });
+sb.auth.getSession().then(({ data }) => { showApp(!!data.session); if (data.session) refresh(); });
+
+$("btnStart").onclick = async () => {
+  say("earnMsg", "");
+  $("btnStart").disabled = true;
+  const { data, error } = await sb.rpc("start_ad_session");
+  if (error) { $("btnStart").disabled = false; return say("earnMsg", errText(error), "err"); }
+  sessionId = data;
+  // هون بتعرض الإعلان الحقيقي من شبكتك داخل #adSlot
+  let left = WAIT_SECONDS;
+  $("timer").classList.remove("hidden");
+  $("timer").textContent = left;
+  clearInterval(tick);
+  tick = setInterval(() => {
+    left--;
+    $("timer").textContent = left;
+    if (left <= 0) {
+      clearInterval(tick);
+      $("timer").classList.add("hidden");
+      $("btnClaim").classList.remove("hidden");
+    }
+  }, 1000);
+};
+
+$("btnClaim").onclick = async () => {
+  $("btnClaim").disabled = true;
+  const { data, error } = await sb.rpc("claim_reward", { p_session: sessionId });
+  $("btnClaim").disabled = false;
+  if (error) return say("earnMsg", errText(error), "err");
+  say("earnMsg", "تمت إضافة " + usd(data) + " لرصيدك", "ok");
+  $("btnClaim").classList.add("hidden");
+  $("btnStart").disabled = false;
+  sessionId = null;
+  refresh();
+};
+
+$("btnWithdraw").onclick = async () => {
+  const amount = Math.round(parseFloat($("wAmount").value) * 1e6);
+  const dest = $("wDest").value.trim();
+  if (!amount || amount < 5e6) return say("wMsg", "الحد الأدنى 5 دولار.", "err");
+  if (dest.length < 6) return say("wMsg", "اكتب عنوان السحب صح.", "err");
+  say("wMsg", "...");
+  const { error } = await sb.rpc("request_withdrawal", { p_amount: amount, p_method: $("wMethod").value, p_destination: dest });
+  if (error) return say("wMsg", errText(error), "err");
+  say("wMsg", "تم تسجيل طلب السحب وسيُراجع يدوياً.", "ok");
+  $("wAmount").value = ""; $("wDest").value = "";
+  refresh();
+};
+</script>
+</body>
+</html>
